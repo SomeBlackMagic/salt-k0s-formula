@@ -306,6 +306,65 @@ def test_k0s_worker_role_writes_token_and_installs_unit(host):
     assert '/var/lib/k0s' in unit_content
 
 
+def test_k0s_worker_uses_version_check_for_api_server_support(host):
+    binary_path = '/tmp/k0s-version-check'
+    token_path = '/tmp/k0s-version-check-token'
+    unit_path = '/tmp/k0sworker-version-check.service'
+    help_marker_path = '/tmp/k0s-worker-help-called'
+    api_server = 'https://10.0.0.10:6443'
+
+    host.run(
+        "sudo rm -f {0} {1} {2} {3}".format(
+            binary_path,
+            token_path,
+            unit_path,
+            help_marker_path,
+        )
+    )
+    result = host.run(
+        "sudo tee {0} > /dev/null <<'SCRIPT'\n"
+        "#!/bin/sh\n"
+        "if [ \"$1\" = version ]; then\n"
+        "  echo 'v1.30.2+k0s.0'\n"
+        "  exit 0\n"
+        "fi\n"
+        "if [ \"$1\" = install ] && [ \"$2\" = worker ] && [ \"$3\" = --help ]; then\n"
+        "  touch {3}\n"
+        "  exit 0\n"
+        "fi\n"
+        "if [ \"$1\" = install ] && [ \"$2\" = worker ]; then\n"
+        "  printf '%s\\n' '[Service]' "
+        "'ExecStart={0} worker --token-file={1} --api-server={4} "
+        "--profile=default --data-dir=/var/lib/k0s' > {2}\n"
+        "fi\n"
+        "SCRIPT\n"
+        "sudo chmod 0755 {0}\n"
+        "sudo sh -c 'echo test-worker-token > {1}'".format(
+            binary_path,
+            token_path,
+            unit_path,
+            help_marker_path,
+            api_server,
+        )
+    )
+    assert result.rc == 0, result.stderr
+
+    result = host.run(
+        "{0} state.single k0s_worker.installed "
+        "name=k0sworker token_file={1} api_server={2} profile=default "
+        "data_dir=/var/lib/k0s binary={3} unit_path={4} --out=json".format(
+            SALT_CALL,
+            token_path,
+            api_server,
+            binary_path,
+            unit_path,
+        )
+    )
+
+    assert result.rc == 0, result.stderr
+    assert not host.file(help_marker_path).exists
+
+
 def test_k0s_worker_validation_fails_without_required_pillars(host):
     result = host.run(
         f"{SALT_CALL} state.apply k0s pillar='{{\"k0s\": {{\"role\": \"worker\"}}}}' --out=json"

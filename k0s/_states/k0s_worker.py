@@ -1,4 +1,5 @@
 import os
+import re
 import shlex
 import shutil
 
@@ -7,6 +8,7 @@ __virtualname__ = 'k0s_worker'
 
 DEFAULT_BINARY = '/usr/local/bin/k0s'
 DEFAULT_UNIT_PATH = '/etc/systemd/system/k0sworker.service'
+MIN_API_SERVER_VERSION = (1, 30, 0)
 
 
 def __virtual__():
@@ -208,16 +210,25 @@ def _systemd_available():
 
 def _worker_install_supports_api_server(binary):
     result = __salt__['cmd.run_all'](
-        [binary, 'install', 'worker', '--help'],
+        [binary, 'version'],
         python_shell=False,
     )
-    output = '{0}\n{1}'.format(result.get('stdout') or '', result.get('stderr') or '')
-    for line in output.splitlines():
-        stripped = line.strip()
-        if stripped == '--api-server' or stripped.startswith('--api-server '):
-            return True
+    if result.get('retcode') != 0:
+        return False
 
-    return False
+    version = _parse_k0s_version(result.get('stdout') or '')
+    if version is None:
+        return False
+
+    return version >= MIN_API_SERVER_VERSION
+
+
+def _parse_k0s_version(version_output):
+    match = re.search(r'v?(\d+)\.(\d+)\.(\d+)', version_output)
+    if not match:
+        return None
+
+    return tuple(int(component) for component in match.groups())
 
 
 def _ensure_unit_option(unit_path, option, value):

@@ -4,14 +4,15 @@ import importlib.util
 MODULE_PATH = 'k0s/_states/k0s_worker.py'
 
 
-def _load_state_module():
+def _load_state_module(mock_api_server_support=True):
     spec = importlib.util.spec_from_file_location('k0s_worker', MODULE_PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module.__opts__ = {'test': False}
     module.__salt__ = {}
     module._systemd_available = lambda: True
-    module._worker_install_supports_api_server = lambda binary: True
+    if mock_api_server_support:
+        module._worker_install_supports_api_server = lambda binary: True
     return module
 
 
@@ -39,6 +40,57 @@ def _write_unit(unit_path, binary, token_file, api_server, profile, data_dir, ex
             extra_args,
         )
     )
+
+
+def test_worker_install_api_server_support_uses_k0s_version(tmp_path):
+    state = _load_state_module(mock_api_server_support=False)
+    binary = tmp_path / 'k0s'
+    calls = []
+
+    def run_all(command, python_shell):
+        calls.append((command, python_shell))
+        return {'retcode': 0, 'stdout': 'v1.30.2+k0s.0\n', 'stderr': ''}
+
+    state.__salt__ = {'cmd.run_all': run_all}
+
+    assert state._worker_install_supports_api_server(str(binary)) is True
+    assert calls == [([str(binary), 'version'], False)]
+
+
+def test_parse_k0s_version_accepts_release_suffixes():
+    state = _load_state_module(mock_api_server_support=False)
+
+    assert state._parse_k0s_version('v1.30.2+k0s.0') == (1, 30, 2)
+    assert state._parse_k0s_version('1.30.2') == (1, 30, 2)
+    assert state._parse_k0s_version('not a k0s version') is None
+
+
+def test_worker_install_api_server_support_rejects_old_version(tmp_path):
+    state = _load_state_module(mock_api_server_support=False)
+    binary = tmp_path / 'k0s'
+    state.__salt__ = {
+        'cmd.run_all': lambda command, python_shell: {
+            'retcode': 0,
+            'stdout': 'v1.29.9+k0s.0\n',
+            'stderr': '',
+        },
+    }
+
+    assert state._worker_install_supports_api_server(str(binary)) is False
+
+
+def test_worker_install_api_server_support_rejects_version_command_failure(tmp_path):
+    state = _load_state_module(mock_api_server_support=False)
+    binary = tmp_path / 'k0s'
+    state.__salt__ = {
+        'cmd.run_all': lambda command, python_shell: {
+            'retcode': 1,
+            'stdout': '',
+            'stderr': 'failed to determine version',
+        },
+    }
+
+    assert state._worker_install_supports_api_server(str(binary)) is False
 
 
 def test_installed_reports_pending_change_in_test_mode(tmp_path):
