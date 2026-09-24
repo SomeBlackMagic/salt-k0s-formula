@@ -141,10 +141,11 @@ systemd units, `/etc/k0s`, `/var/lib/k0s`, and `/usr/local/bin/k0s`.
 
 ### `k0s_controller` or `k0s_worker` state is not available
 
-Synchronize the custom state modules:
+Synchronize the custom state and utility modules:
 
 ```bash
 salt '<minion-id>' saltutil.sync_states
+salt '<minion-id>' saltutil.sync_utils
 ```
 
 ### Worker state fails because of `join_token` or `api_address`

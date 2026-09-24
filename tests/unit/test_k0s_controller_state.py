@@ -1,7 +1,15 @@
 import importlib.util
 
 
-MODULE_PATH = 'k0s/_states/k0s_controller.py'
+MODULE_PATH = '_states/k0s_controller.py'
+UTILS_MODULE_PATH = '_utils/k0s.py'
+
+
+def _load_utils_module():
+    spec = importlib.util.spec_from_file_location('k0s_utils', UTILS_MODULE_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _load_state_module():
@@ -10,7 +18,14 @@ def _load_state_module():
     spec.loader.exec_module(module)
     module.__opts__ = {'test': False}
     module.__salt__ = {}
-    module._systemd_available = lambda: True
+    utils = _load_utils_module()
+    module.__utils__ = {
+        'k0s.normalize_extra_args': utils.normalize_extra_args,
+        'k0s.missing_prerequisites': utils.missing_prerequisites,
+        'k0s.systemd_available': lambda: True,
+        'k0s.unit_status': utils.unit_status,
+        'k0s.command_failure_comment': utils.command_failure_comment,
+    }
     return module
 
 

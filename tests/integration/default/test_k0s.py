@@ -55,6 +55,10 @@ def synced_states(host):
 
     assert result.rc == 0, result.stderr
 
+    result = host.run(f'{SALT_CALL} saltutil.sync_utils')
+
+    assert result.rc == 0, result.stderr
+
 
 def _changed_states(result):
     return {
@@ -306,35 +310,21 @@ def test_k0s_worker_role_writes_token_and_installs_unit(host):
     assert '/var/lib/k0s' in unit_content
 
 
-def test_k0s_worker_uses_version_check_for_api_server_support(host):
-    binary_path = '/tmp/k0s-version-check'
-    token_path = '/tmp/k0s-version-check-token'
-    unit_path = '/tmp/k0sworker-version-check.service'
-    help_marker_path = '/tmp/k0s-worker-help-called'
+def test_k0s_worker_patches_api_server_into_unit(host):
+    """k0s install worker does not support --api-server, so the state
+    must add it to the unit file after installation."""
+    binary_path = '/tmp/k0s-api-patch'
+    token_path = '/tmp/k0s-api-patch-token'
+    unit_path = '/tmp/k0sworker-api-patch.service'
     api_server = 'https://10.0.0.10:6443'
 
-    host.run(
-        "sudo rm -f {0} {1} {2} {3}".format(
-            binary_path,
-            token_path,
-            unit_path,
-            help_marker_path,
-        )
-    )
+    host.run("sudo rm -f {0} {1} {2}".format(binary_path, token_path, unit_path))
     result = host.run(
         "sudo tee {0} > /dev/null <<'SCRIPT'\n"
         "#!/bin/sh\n"
-        "if [ \"$1\" = version ]; then\n"
-        "  echo 'v1.30.2+k0s.0'\n"
-        "  exit 0\n"
-        "fi\n"
-        "if [ \"$1\" = install ] && [ \"$2\" = worker ] && [ \"$3\" = --help ]; then\n"
-        "  touch {3}\n"
-        "  exit 0\n"
-        "fi\n"
         "if [ \"$1\" = install ] && [ \"$2\" = worker ]; then\n"
         "  printf '%s\\n' '[Service]' "
-        "'ExecStart={0} worker --token-file={1} --api-server={4} "
+        "'ExecStart={0} worker --token-file={1} "
         "--profile=default --data-dir=/var/lib/k0s' > {2}\n"
         "fi\n"
         "SCRIPT\n"
@@ -343,8 +333,6 @@ def test_k0s_worker_uses_version_check_for_api_server_support(host):
             binary_path,
             token_path,
             unit_path,
-            help_marker_path,
-            api_server,
         )
     )
     assert result.rc == 0, result.stderr
@@ -362,7 +350,13 @@ def test_k0s_worker_uses_version_check_for_api_server_support(host):
     )
 
     assert result.rc == 0, result.stderr
-    assert not host.file(help_marker_path).exists
+    state_result = json.loads(result.stdout)
+    first = next(iter(state_result.get('local', {}).values()))
+    assert first['result'] is True
+
+    unit_content = host.run('sudo cat {0}'.format(unit_path))
+    assert '--api-server' in unit_content.stdout
+    assert api_server in unit_content.stdout
 
 
 def test_k0s_worker_validation_fails_without_required_pillars(host):
@@ -436,3 +430,198 @@ def test_k0s_install_is_idempotent(host):
     result = _apply_k0s_state(host)
 
     assert _changed_states(result) == {}
+
+
+# --- manifest lifecycle ---
+
+
+def _wait_for_cluster(host, timeout=120):
+    result = host.run(
+        "sudo timeout {0} sh -c "
+        "'while ! /usr/local/bin/k0s kubectl get nodes >/dev/null 2>&1;"
+        " do sleep 2; done'".format(timeout)
+    )
+    assert result.rc == 0, 'Cluster did not become operational'
+
+
+def _write_test_manifest(host, path, content):
+    result = host.run(
+        "sudo tee {0} > /dev/null <<'MANIFEST'\n{1}\nMANIFEST".format(
+            path, content,
+        )
+    )
+    assert result.rc == 0, result.stderr
+
+
+_TEST_CONFIGMAP = (
+    'apiVersion: v1\n'
+    'kind: ConfigMap\n'
+    'metadata:\n'
+    '  name: salt-integration-test\n'
+    '  namespace: default\n'
+    'data:\n'
+    '  key: value'
+)
+
+_TEST_MANIFEST_PATH = '/tmp/salt-test-configmap.yaml'
+
+
+def _ensure_cluster_and_manifest(host):
+    _apply_k0s_state(host)
+    _wait_for_cluster(host)
+    _write_test_manifest(host, _TEST_MANIFEST_PATH, _TEST_CONFIGMAP)
+
+
+def _cleanup_test_configmap(host):
+    host.run(
+        'sudo /usr/local/bin/k0s kubectl delete configmap '
+        'salt-integration-test -n default --ignore-not-found'
+    )
+
+
+def test_k0s_manifest_applied_creates_resource(host):
+    _ensure_cluster_and_manifest(host)
+    _cleanup_test_configmap(host)
+
+    result = host.run(
+        '{0} state.single k0s_manifest.applied '
+        'name=test-configmap source={1} --out=json'.format(
+            SALT_CALL, _TEST_MANIFEST_PATH,
+        )
+    )
+
+    assert result.rc == 0, result.stderr
+    state_result = json.loads(result.stdout)
+    first = next(iter(state_result.get('local', {}).values()))
+    assert first['result'] is True
+    assert first.get('changes')
+
+    verify = host.run(
+        'sudo /usr/local/bin/k0s kubectl get configmap '
+        'salt-integration-test -n default -o name'
+    )
+    assert verify.rc == 0
+    assert 'salt-integration-test' in verify.stdout
+
+
+def test_k0s_manifest_applied_is_idempotent(host):
+    _ensure_cluster_and_manifest(host)
+
+    # First apply to guarantee resource exists.
+    host.run(
+        '{0} state.single k0s_manifest.applied '
+        'name=test-configmap source={1} --out=json'.format(
+            SALT_CALL, _TEST_MANIFEST_PATH,
+        )
+    )
+
+    # Second apply — expect no changes.
+    result = host.run(
+        '{0} state.single k0s_manifest.applied '
+        'name=test-configmap source={1} --out=json'.format(
+            SALT_CALL, _TEST_MANIFEST_PATH,
+        )
+    )
+
+    assert result.rc == 0, result.stderr
+    state_result = json.loads(result.stdout)
+    first = next(iter(state_result.get('local', {}).values()))
+    assert first['result'] is True
+    assert not first.get('changes')
+
+
+def test_k0s_manifest_applied_with_server_side(host):
+    _ensure_cluster_and_manifest(host)
+    _cleanup_test_configmap(host)
+
+    result = host.run(
+        '{0} state.single k0s_manifest.applied '
+        'name=test-configmap source={1} server_side=True --out=json'.format(
+            SALT_CALL, _TEST_MANIFEST_PATH,
+        )
+    )
+
+    assert result.rc == 0, result.stderr
+    state_result = json.loads(result.stdout)
+    first = next(iter(state_result.get('local', {}).values()))
+    assert first['result'] is True
+
+    verify = host.run(
+        'sudo /usr/local/bin/k0s kubectl get configmap '
+        'salt-integration-test -n default -o name'
+    )
+    assert verify.rc == 0
+    assert 'salt-integration-test' in verify.stdout
+
+
+def test_k0s_manifest_applied_test_mode_does_not_create(host):
+    _ensure_cluster_and_manifest(host)
+    _cleanup_test_configmap(host)
+
+    result = host.run(
+        '{0} state.single k0s_manifest.applied '
+        'name=test-configmap source={1} test=True --out=json'.format(
+            SALT_CALL, _TEST_MANIFEST_PATH,
+        )
+    )
+
+    assert result.rc == 0, result.stderr
+    state_result = json.loads(result.stdout)
+    first = next(iter(state_result.get('local', {}).values()))
+    assert first['result'] is None
+
+    verify = host.run(
+        'sudo /usr/local/bin/k0s kubectl get configmap '
+        'salt-integration-test -n default'
+    )
+    assert verify.rc != 0
+
+
+def test_k0s_manifest_absent_deletes_resource(host):
+    _ensure_cluster_and_manifest(host)
+
+    # Ensure resource exists.
+    host.run(
+        '{0} state.single k0s_manifest.applied '
+        'name=test-configmap source={1} --out=json'.format(
+            SALT_CALL, _TEST_MANIFEST_PATH,
+        )
+    )
+
+    result = host.run(
+        '{0} state.single k0s_manifest.absent '
+        'name=test-configmap source={1} --out=json'.format(
+            SALT_CALL, _TEST_MANIFEST_PATH,
+        )
+    )
+
+    assert result.rc == 0, result.stderr
+    state_result = json.loads(result.stdout)
+    first = next(iter(state_result.get('local', {}).values()))
+    assert first['result'] is True
+    assert first.get('changes')
+
+    verify = host.run(
+        'sudo /usr/local/bin/k0s kubectl get configmap '
+        'salt-integration-test -n default'
+    )
+    assert verify.rc != 0
+
+
+def test_k0s_manifest_absent_is_idempotent(host):
+    _ensure_cluster_and_manifest(host)
+    _cleanup_test_configmap(host)
+
+    result = host.run(
+        '{0} state.single k0s_manifest.absent '
+        'name=test-configmap source={1} --out=json'.format(
+            SALT_CALL, _TEST_MANIFEST_PATH,
+        )
+    )
+
+    assert result.rc == 0, result.stderr
+    state_result = json.loads(result.stdout)
+    first = next(iter(state_result.get('local', {}).values()))
+    assert first['result'] is True
+    assert not first.get('changes')
+    assert 'already absent' in first.get('comment', '')

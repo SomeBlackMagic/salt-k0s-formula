@@ -1,6 +1,4 @@
-import os
 import shlex
-import shutil
 
 
 __virtualname__ = 'k0s_controller'
@@ -34,7 +32,7 @@ def installed(
         'comment': '',
     }
 
-    extra_args_result = _normalize_extra_args(extra_args)
+    extra_args_result = __utils__['k0s.normalize_extra_args'](extra_args)
     if not extra_args_result['result']:
         ret['result'] = False
         ret['comment'] = extra_args_result['comment']
@@ -60,18 +58,18 @@ def installed(
         extra_args=extra_argv,
     )
 
-    missing = _missing_prerequisites(binary, config)
+    missing = __utils__['k0s.missing_prerequisites'](binary, config)
     if missing:
         ret['result'] = False
         ret['comment'] = 'Missing required file(s): {0}.'.format(', '.join(missing))
         return ret
 
-    if not _systemd_available():
+    if not __utils__['k0s.systemd_available']():
         ret['result'] = False
         ret['comment'] = 'systemd is required to install {0}.'.format(unit_path)
         return ret
 
-    initial_unit_status = _unit_status(unit_path, desired_args)
+    initial_unit_status = __utils__['k0s.unit_status'](unit_path, desired_args)
     if initial_unit_status['result']:
         ret['comment'] = 'k0s controller unit is already installed with the requested arguments.'
         return ret
@@ -99,10 +97,12 @@ def installed(
     result = __salt__['cmd.run_all'](install_command, python_shell=False)
     if result.get('retcode') != 0:
         ret['result'] = False
-        ret['comment'] = _command_failure_comment(result)
+        ret['comment'] = __utils__['k0s.command_failure_comment'](
+            'k0s install controller', result
+        )
         return ret
 
-    unit_status = _unit_status(unit_path, desired_args)
+    unit_status = __utils__['k0s.unit_status'](unit_path, desired_args)
     if not unit_status['result']:
         ret['result'] = False
         ret['comment'] = (
@@ -114,28 +114,6 @@ def installed(
     ret['changes'] = {'unit': {'old': initial_unit_status['previous'], 'new': unit_path}}
     ret['comment'] = 'k0s controller unit was installed.'
     return ret
-
-
-def _normalize_extra_args(extra_args):
-    if extra_args is None or extra_args == '':
-        return {'result': True, 'args': []}
-
-    if isinstance(extra_args, list):
-        return {'result': True, 'args': [str(arg) for arg in extra_args]}
-
-    if not isinstance(extra_args, str):
-        return {
-            'result': False,
-            'comment': 'extra_args must be a string or a list.',
-        }
-
-    try:
-        return {'result': True, 'args': shlex.split(extra_args)}
-    except ValueError as exc:
-        return {
-            'result': False,
-            'comment': 'Unable to parse extra_args: {0}.'.format(exc),
-        }
 
 
 def _install_command(binary, config, data_dir, single, enable_worker, no_taints, extra_args, force):
@@ -183,105 +161,3 @@ def _desired_unit_args(config, data_dir, single, enable_worker, no_taints, extra
         args.append(('token', arg, None))
 
     return args
-
-
-def _missing_prerequisites(binary, config):
-    missing = []
-
-    if not os.path.isfile(binary) or not os.access(binary, os.X_OK):
-        missing.append(binary)
-
-    if not os.path.isfile(config):
-        missing.append(config)
-
-    return missing
-
-
-def _systemd_available():
-    return os.path.isdir('/run/systemd/system') and shutil.which('systemctl') is not None
-
-
-def _unit_status(unit_path, desired_args):
-    if not os.path.isfile(unit_path):
-        return {
-            'result': False,
-            'comment': '{0} is missing'.format(unit_path),
-            'previous': 'missing',
-        }
-
-    with open(unit_path) as unit_file:
-        unit_content = unit_file.read()
-
-    exec_args = _exec_start_args(unit_content)
-    if not exec_args:
-        return {
-            'result': False,
-            'comment': 'ExecStart is missing',
-            'previous': unit_path,
-        }
-
-    missing_args = _missing_unit_args(exec_args, desired_args)
-    if missing_args:
-        return {
-            'result': False,
-            'comment': 'missing argument(s): {0}'.format(', '.join(missing_args)),
-            'previous': unit_path,
-        }
-
-    return {
-        'result': True,
-        'comment': 'unit matches requested arguments',
-        'previous': unit_path,
-    }
-
-
-def _exec_start_args(unit_content):
-    for line in unit_content.splitlines():
-        line = line.strip()
-        if not line.startswith('ExecStart='):
-            continue
-
-        command = line.split('=', 1)[1]
-        try:
-            return shlex.split(command)
-        except ValueError:
-            return command.split()
-
-    return []
-
-
-def _missing_unit_args(exec_args, desired_args):
-    missing = []
-
-    for kind, option, value in desired_args:
-        if kind == 'option' and not _has_option(exec_args, option, value):
-            missing.append('{0} {1}'.format(option, value))
-        elif kind == 'flag' and not _has_flag(exec_args, option):
-            missing.append(option)
-        elif kind == 'token' and option not in exec_args:
-            missing.append(option)
-
-    return missing
-
-
-def _has_option(args, option, value):
-    if '{0}={1}'.format(option, value) in args:
-        return True
-
-    for index, arg in enumerate(args):
-        if arg == option and index + 1 < len(args) and args[index + 1] == value:
-            return True
-
-    return False
-
-
-def _has_flag(args, option):
-    return option in args or '{0}=true'.format(option) in args
-
-
-def _command_failure_comment(result):
-    output = result.get('stderr') or result.get('stdout') or 'no output'
-    return 'k0s install controller failed with exit code {0}: {1}'.format(
-        result.get('retcode'),
-        output.strip(),
-    )

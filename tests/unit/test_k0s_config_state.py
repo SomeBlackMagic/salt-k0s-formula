@@ -1,7 +1,7 @@
 import importlib.util
 
 
-MODULE_PATH = 'k0s/_states/k0s_config.py'
+MODULE_PATH = '_states/k0s_config.py'
 
 
 def _load_state_module():

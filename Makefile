@@ -84,14 +84,10 @@ lint: lint-yaml lint-salt
 
 # ─── Tests ─────────────────────────────────────────────────────────────────────
 
-# Create the _states symlink that salt-call needs when running locally.
-_states:
-	ln -s k0s/_states _states
-
 unit-tests: virtualenv
 	$(PYTEST) tests/unit/ -v
 
-integration-tests: _states bundle-install
+integration-tests: bundle-install
 	mkdir -p reports
 	DOCKER_BUILDKIT=0 $(KITCHEN) test --destroy=always
 
@@ -99,7 +95,7 @@ tests: lint unit-tests integration-tests
 
 # ─── Kitchen ───────────────────────────────────────────────────────────────────
 
-converge: bundle-install _states
+converge: bundle-install
 	$(KITCHEN) converge $(SUITE)-$(PLATFORM)
 
 verify: bundle-install
@@ -115,4 +111,4 @@ login: bundle-install
 
 clean:
 	-$(KITCHEN) destroy
-	rm -rf $(VENV) reports _states
+	rm -rf $(VENV) reports

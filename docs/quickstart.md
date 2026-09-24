@@ -9,13 +9,10 @@ you need the formula directory:
 k0s/
 ```
 
-The custom state modules live in `k0s/_states/`. Salt syncs custom modules
-from `_states` at the file-root level, so expose them there with your deployment
-tooling, for example:
-
-```bash
-cp -r k0s/_states _states
-```
+The custom state modules and utility modules live in `_states/` and `_utils/`
+at the repository root, following the SaltStack community convention. Salt
+syncs them from `_states` and `_utils` at the file-root level automatically.
+After deploying the formula, synchronize the modules:
 
 Example `top.sls`:
 
@@ -25,10 +22,11 @@ base:
     - k0s
 ```
 
-Before the first run, synchronize the custom state modules:
+Before the first run, synchronize the custom state and utility modules:
 
 ```bash
 salt 'k0s-*' saltutil.sync_states
+salt 'k0s-*' saltutil.sync_utils
 ```
 
 ## 2. Single-Node Cluster

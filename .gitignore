@@ -18,8 +18,6 @@ reports/
 vendor/bundle/
 .bundle/
 
-# Symlink created by make prepare_extmods / integration-tests
-_states
 
 # OS
 .DS_Store

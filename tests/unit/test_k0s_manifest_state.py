@@ -1,7 +1,7 @@
 import importlib.util
 
 
-MODULE_PATH = 'k0s/_states/k0s_manifest.py'
+MODULE_PATH = '_states/k0s_manifest.py'
 
 NGINX_DEPLOYMENT = '''\
 apiVersion: apps/v1
@@ -42,6 +42,8 @@ def _load_state_module():
     spec.loader.exec_module(module)
     module.__opts__ = {'test': False}
     module.__salt__ = {}
+    module.__pillar__ = {}
+    module.__grains__ = {}
     return module
 
 
@@ -1129,22 +1131,18 @@ def test_wait_stops_retrying_after_deadline(tmp_path):
 
     state.__salt__ = {'cmd.run_all': run_all}
 
-    # 1s timeout so deadline passes quickly; _sleep is mocked but time.time() advances
     condition = {'for': 'condition=Established', 'resource': 'crd/foo', 'timeout': '1s'}
 
-    import time as real_time
-    tick = [real_time.time()]
+    tick = [0.0]
+
+    def fake_time():
+        return tick[0]
 
     def fake_sleep(s):
         slept.append(s)
-        # advance simulated time past deadline on first sleep
-        tick[0] += 10
+        tick[0] += 10  # advance past deadline
 
-    original_time = state.time if hasattr(state, 'time') else None
-
-    import unittest.mock as mock
-    with mock.patch('time.time', side_effect=lambda: tick[0]):
-        result = state._run_wait(str(binary), condition, _sleep=fake_sleep)
+    result = state._run_wait(str(binary), condition, _sleep=fake_sleep, _time=fake_time)
 
     assert result['retcode'] == 1
     assert 'not found' in result['stderr']
@@ -1193,3 +1191,264 @@ def test_applied_retries_wait_when_resource_not_found(tmp_path):
                                wait=[condition])
 
     assert result['result'] is True
+
+
+# --- server_side ---
+
+
+def test_applied_with_server_side_includes_flag(tmp_path):
+    state = _load_state_module()
+    binary = _create_binary(tmp_path)
+    calls = []
+
+    def run_all(command, python_shell, stdin):
+        calls.append({'command': command})
+        return {'retcode': 0, 'stdout': 'deployment.apps/nginx serverside-applied\n', 'stderr': ''}
+
+    state.__salt__ = {'cmd.run_all': run_all}
+
+    result = state.applied('test', binary=str(binary), content=NGINX_DEPLOYMENT, server_side=True)
+
+    assert result['result'] is True
+    assert '--server-side' in calls[0]['command']
+
+
+def test_applied_without_server_side_omits_flag(tmp_path):
+    state = _load_state_module()
+    binary = _create_binary(tmp_path)
+    calls = []
+
+    def run_all(command, python_shell, stdin):
+        calls.append({'command': command})
+        return {'retcode': 0, 'stdout': '', 'stderr': ''}
+
+    state.__salt__ = {'cmd.run_all': run_all}
+
+    state.applied('test', binary=str(binary), content=NGINX_DEPLOYMENT)
+
+    assert '--server-side' not in calls[0]['command']
+
+
+def test_applied_server_side_dry_run_includes_both_flags(tmp_path):
+    state = _load_state_module()
+    binary = _create_binary(tmp_path)
+    state.__opts__ = {'test': True}
+    calls = []
+
+    def run_all(command, python_shell, stdin):
+        calls.append({'command': command})
+        return {'retcode': 0, 'stdout': 'deployment.apps/nginx serverside-applied (server dry run)\n', 'stderr': ''}
+
+    state.__salt__ = {'cmd.run_all': run_all}
+
+    result = state.applied('test', binary=str(binary), content=NGINX_DEPLOYMENT, server_side=True)
+
+    assert result['result'] is None
+    assert '--server-side' in calls[0]['command']
+    assert '--dry-run=server' in calls[0]['command']
+
+
+# --- combined timeout parsing ---
+
+
+def test_parse_timeout_seconds_single_units():
+    state = _load_state_module()
+    assert state._parse_timeout_seconds('60s') == 60
+    assert state._parse_timeout_seconds('2m') == 120
+    assert state._parse_timeout_seconds('1h') == 3600
+
+
+def test_parse_timeout_seconds_combined_formats():
+    state = _load_state_module()
+    assert state._parse_timeout_seconds('1m30s') == 90
+    assert state._parse_timeout_seconds('1h2m30s') == 3750
+    assert state._parse_timeout_seconds('2h30m') == 9000
+
+
+def test_parse_timeout_seconds_invalid_returns_default():
+    state = _load_state_module()
+    assert state._parse_timeout_seconds('invalid') == 30
+    assert state._parse_timeout_seconds('') == 30
+
+
+# --- absent ---
+
+
+def test_absent_deletes_content(tmp_path):
+    state = _load_state_module()
+    binary = _create_binary(tmp_path)
+    calls = []
+
+    def run_all(command, python_shell, stdin):
+        calls.append({'command': command, 'stdin': stdin})
+        return {'retcode': 0, 'stdout': 'deployment.apps "nginx" deleted\n', 'stderr': ''}
+
+    state.__salt__ = {'cmd.run_all': run_all}
+
+    result = state.absent('test', binary=str(binary), content=NGINX_DEPLOYMENT)
+
+    assert result['result'] is True
+    assert 'deleted' in result['changes']['manifests']
+    assert calls[0]['command'] == [str(binary), 'kubectl', 'delete', '-f', '-', '--ignore-not-found']
+    assert calls[0]['stdin'] == NGINX_DEPLOYMENT
+
+
+def test_absent_reports_no_changes_when_already_absent(tmp_path):
+    state = _load_state_module()
+    binary = _create_binary(tmp_path)
+
+    def run_all(command, python_shell, stdin):
+        return {'retcode': 0, 'stdout': '', 'stderr': ''}
+
+    state.__salt__ = {'cmd.run_all': run_all}
+
+    result = state.absent('test', binary=str(binary), content=NGINX_DEPLOYMENT)
+
+    assert result['result'] is True
+    assert result['changes'] == {}
+    assert 'already absent' in result['comment']
+
+
+def test_absent_fails_when_neither_source_nor_content_given(tmp_path):
+    state = _load_state_module()
+    binary = _create_binary(tmp_path)
+
+    result = state.absent('test', binary=str(binary))
+
+    assert result['result'] is False
+    assert 'source or content' in result['comment']
+
+
+def test_absent_fails_when_binary_missing(tmp_path):
+    state = _load_state_module()
+
+    result = state.absent('test', binary='/nonexistent/k0s', content=NGINX_DEPLOYMENT)
+
+    assert result['result'] is False
+    assert '/nonexistent/k0s' in result['comment']
+
+
+def test_absent_dry_run_in_test_mode(tmp_path):
+    state = _load_state_module()
+    binary = _create_binary(tmp_path)
+    state.__opts__ = {'test': True}
+    calls = []
+
+    def run_all(command, python_shell, stdin):
+        calls.append({'command': command})
+        return {'retcode': 0, 'stdout': 'deployment.apps "nginx" deleted (server dry run)\n', 'stderr': ''}
+
+    state.__salt__ = {'cmd.run_all': run_all}
+
+    result = state.absent('test', binary=str(binary), content=NGINX_DEPLOYMENT)
+
+    assert result['result'] is None
+    assert 'would be deleted' in result['comment'].lower()
+    assert '--dry-run=server' in calls[0]['command']
+    assert '--ignore-not-found' in calls[0]['command']
+
+
+def test_absent_dry_run_no_changes(tmp_path):
+    state = _load_state_module()
+    binary = _create_binary(tmp_path)
+    state.__opts__ = {'test': True}
+
+    def run_all(command, python_shell, stdin):
+        return {'retcode': 0, 'stdout': '', 'stderr': ''}
+
+    state.__salt__ = {'cmd.run_all': run_all}
+
+    result = state.absent('test', binary=str(binary), content=NGINX_DEPLOYMENT)
+
+    assert result['result'] is True
+    assert 'already absent' in result['comment']
+
+
+def test_absent_fails_on_kubectl_error(tmp_path):
+    state = _load_state_module()
+    binary = _create_binary(tmp_path)
+
+    def run_all(command, python_shell, stdin):
+        return {'retcode': 1, 'stdout': '', 'stderr': 'error: connection refused'}
+
+    state.__salt__ = {'cmd.run_all': run_all}
+
+    result = state.absent('test', binary=str(binary), content=NGINX_DEPLOYMENT)
+
+    assert result['result'] is False
+    assert 'k0s kubectl delete failed' in result['comment']
+    assert 'connection refused' in result['comment']
+
+
+def test_absent_with_source_file(tmp_path):
+    state = _load_state_module()
+    binary = _create_binary(tmp_path)
+    source = _create_source(tmp_path)
+    calls = []
+
+    def run_all(command, python_shell, stdin):
+        calls.append({'stdin': stdin})
+        return {'retcode': 0, 'stdout': 'deployment.apps "nginx" deleted\n', 'stderr': ''}
+
+    state.__salt__ = {'cmd.run_all': run_all}
+
+    result = state.absent('test', binary=str(binary), source=str(source))
+
+    assert result['result'] is True
+    assert calls[0]['stdin'] == NGINX_DEPLOYMENT
+
+
+def test_absent_with_source_and_content_concatenates(tmp_path):
+    state = _load_state_module()
+    binary = _create_binary(tmp_path)
+    source = _create_source(tmp_path)
+    calls = []
+
+    def run_all(command, python_shell, stdin):
+        calls.append({'stdin': stdin})
+        return {'retcode': 0, 'stdout': '', 'stderr': ''}
+
+    state.__salt__ = {'cmd.run_all': run_all}
+
+    result = state.absent('test', binary=str(binary), source=str(source), content=NGINX_SERVICE)
+
+    assert result['result'] is True
+    assert NGINX_DEPLOYMENT in calls[0]['stdin']
+    assert NGINX_SERVICE in calls[0]['stdin']
+    assert '---' in calls[0]['stdin']
+
+
+def test_absent_with_template_renders_content(tmp_path):
+    state = _load_state_module()
+    binary = _create_binary(tmp_path)
+    state.__pillar__ = {'app_name': 'old-app'}
+    calls = []
+
+    def run_all(command, python_shell, stdin):
+        calls.append({'stdin': stdin})
+        return {'retcode': 0, 'stdout': '', 'stderr': ''}
+
+    state.__salt__ = {'cmd.run_all': run_all}
+
+    content = 'apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{ pillar["app_name"] }}\n'
+    result = state.absent('test', binary=str(binary), content=content, template=True)
+
+    assert result['result'] is True
+    assert 'old-app' in calls[0]['stdin']
+    assert '{{' not in calls[0]['stdin']
+
+
+def test_absent_dry_run_fails_on_error(tmp_path):
+    state = _load_state_module()
+    binary = _create_binary(tmp_path)
+    state.__opts__ = {'test': True}
+
+    def run_all(command, python_shell, stdin):
+        return {'retcode': 1, 'stdout': '', 'stderr': 'error: invalid manifest'}
+
+    state.__salt__ = {'cmd.run_all': run_all}
+
+    result = state.absent('test', binary=str(binary), content=NGINX_DEPLOYMENT)
+
+    assert result['result'] is False
+    assert 'Dry-run validation failed' in result['comment']

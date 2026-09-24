@@ -137,6 +137,7 @@ jobs:
       # /tmp/kitchen/srv/salt/
       #   k0s/          ← formula files
       #   _states/      ← custom state modules (saltutil.sync_states reads here)
+      #   _utils/       ← custom utility modules (saltutil.sync_utils reads here)
       # /tmp/kitchen/srv/pillar/
       #   top.sls
       #   base.sls
@@ -147,10 +148,8 @@ jobs:
             /tmp/kitchen/srv/pillar
 
           docker cp k0s kitchen-test:/tmp/kitchen/srv/salt/k0s
-
-          docker exec kitchen-test cp -r \
-            /tmp/kitchen/srv/salt/k0s/_states \
-            /tmp/kitchen/srv/salt/_states
+          docker cp _states kitchen-test:/tmp/kitchen/srv/salt/_states
+          docker cp _utils kitchen-test:/tmp/kitchen/srv/salt/_utils
 
           docker cp pillars/. kitchen-test:/tmp/kitchen/srv/pillar/
 

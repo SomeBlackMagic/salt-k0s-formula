@@ -3,7 +3,7 @@ import os
 import time
 
 
-MODULE_PATH = 'k0s/_states/k0s_token.py'
+MODULE_PATH = '_states/k0s_token.py'
 
 
 def _load_state_module():
