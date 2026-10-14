@@ -545,6 +545,7 @@ def test_k0s_manifest_applied_with_server_side(host):
     state_result = json.loads(result.stdout)
     first = next(iter(state_result.get('local', {}).values()))
     assert first['result'] is True
+    assert first.get('changes')
 
     verify = host.run(
         'sudo /usr/local/bin/k0s kubectl get configmap '
@@ -552,6 +553,21 @@ def test_k0s_manifest_applied_with_server_side(host):
     )
     assert verify.rc == 0
     assert 'salt-integration-test' in verify.stdout
+
+    # ``serverside-applied`` is printed even without an object change, so the
+    # state must use kubectl diff and report this second invocation as clean.
+    result = host.run(
+        '{0} state.single k0s_manifest.applied '
+        'name=test-configmap source={1} server_side=True --out=json'.format(
+            SALT_CALL, _TEST_MANIFEST_PATH,
+        )
+    )
+
+    assert result.rc == 0, result.stderr
+    state_result = json.loads(result.stdout)
+    second = next(iter(state_result.get('local', {}).values()))
+    assert second['result'] is True
+    assert not second.get('changes')
 
 
 def test_k0s_manifest_applied_test_mode_does_not_create(host):

@@ -1,4 +1,4 @@
-name: k0s
+name: someblackmagic/k0s
 os: Debian, Ubuntu, Raspbian, Fedora, openSUSE, Suse SLES, FreeBSD, Arch Linux, Alpine, Gentoo
 os_family: Debian, RedHat, Suse, FreeBSD, Arch, Alpine, Gentoo
 version: 0.1.0

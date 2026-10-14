@@ -1203,6 +1203,8 @@ def test_applied_with_server_side_includes_flag(tmp_path):
 
     def run_all(command, python_shell, stdin):
         calls.append({'command': command})
+        if 'diff' in command:
+            return {'retcode': 1, 'stdout': 'diff output', 'stderr': ''}
         return {'retcode': 0, 'stdout': 'deployment.apps/nginx serverside-applied\n', 'stderr': ''}
 
     state.__salt__ = {'cmd.run_all': run_all}
@@ -1210,7 +1212,30 @@ def test_applied_with_server_side_includes_flag(tmp_path):
     result = state.applied('test', binary=str(binary), content=NGINX_DEPLOYMENT, server_side=True)
 
     assert result['result'] is True
+    assert calls[0]['command'][2] == 'diff'
     assert '--server-side' in calls[0]['command']
+    assert calls[1]['command'][2] == 'apply'
+    assert '--server-side' in calls[1]['command']
+
+
+def test_applied_server_side_skips_apply_when_diff_is_empty(tmp_path):
+    state = _load_state_module()
+    binary = _create_binary(tmp_path)
+    calls = []
+
+    def run_all(command, python_shell, stdin):
+        calls.append({'command': command})
+        return {'retcode': 0, 'stdout': '', 'stderr': ''}
+
+    state.__salt__ = {'cmd.run_all': run_all}
+
+    result = state.applied('test', binary=str(binary), content=NGINX_DEPLOYMENT, server_side=True)
+
+    assert result['result'] is True
+    assert result['changes'] == {}
+    assert 'up to date' in result['comment']
+    assert len(calls) == 1
+    assert calls[0]['command'][2] == 'diff'
 
 
 def test_applied_without_server_side_omits_flag(tmp_path):
@@ -1237,7 +1262,7 @@ def test_applied_server_side_dry_run_includes_both_flags(tmp_path):
 
     def run_all(command, python_shell, stdin):
         calls.append({'command': command})
-        return {'retcode': 0, 'stdout': 'deployment.apps/nginx serverside-applied (server dry run)\n', 'stderr': ''}
+        return {'retcode': 1, 'stdout': 'diff output', 'stderr': ''}
 
     state.__salt__ = {'cmd.run_all': run_all}
 
@@ -1245,7 +1270,8 @@ def test_applied_server_side_dry_run_includes_both_flags(tmp_path):
 
     assert result['result'] is None
     assert '--server-side' in calls[0]['command']
-    assert '--dry-run=server' in calls[0]['command']
+    assert calls[0]['command'][2] == 'diff'
+    assert '--dry-run=server' not in calls[0]['command']
 
 
 # --- combined timeout parsing ---

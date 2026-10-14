@@ -110,6 +110,51 @@ def applied(name, binary=DEFAULT_BINARY, source=None, content=None, wait=None,
     if server_side:
         command.append('--server-side')
 
+    # Run wait conditions before diffing as well as before applying: a diff
+    # against a resource provided by a not-yet-established CRD can otherwise
+    # fail before the pre-condition gets a chance to succeed.
+    if wait and not __opts__.get('test'):
+        for condition in wait:
+            wait_result = _run_wait(binary, condition)
+            if wait_result.get('retcode') != 0:
+                ret['result'] = False
+                ret['comment'] = _wait_failure_comment(wait_result, condition)
+                return ret
+
+    # Server-side apply reports "serverside-applied" even if the resulting
+    # object is identical.  Unlike client-side apply, that output therefore
+    # cannot be used to determine Salt's ``changes`` reliably.  ``kubectl
+    # diff`` has an explicit exit-code contract: 0 means no difference and 1
+    # means the object would change.
+    if server_side:
+        diff_command = [binary, 'kubectl', 'diff', '-f', '-', '--server-side']
+        diff_result = __salt__['cmd.run_all'](
+            diff_command,
+            python_shell=False,
+            stdin=manifest,
+        )
+        diff_retcode = diff_result.get('retcode')
+        if diff_retcode == 0:
+            if __opts__.get('test'):
+                ret['comment'] = (
+                    'Dry-run validation passed. Manifests are already up to date.'
+                )
+            else:
+                ret['comment'] = 'Manifests are already up to date.'
+            return ret
+        if diff_retcode != 1:
+            ret['result'] = False
+            ret['comment'] = _diff_failure_comment(diff_result)
+            return ret
+        if __opts__.get('test'):
+            ret['result'] = None
+            ret['changes'] = {'manifests': {'server-side': 'would be changed'}}
+            ret['comment'] = 'Dry-run validation passed. Manifests would be changed.'
+            if wait:
+                wait_commands = [' '.join(_build_wait_command(binary, c)) for c in wait]
+                ret['comment'] += '\nWould wait first: {0}'.format('; '.join(wait_commands))
+            return ret
+
     if __opts__.get('test'):
         dry_run_command = command + ['--dry-run=server']
         result = __salt__['cmd.run_all'](
@@ -136,15 +181,6 @@ def applied(name, binary=DEFAULT_BINARY, source=None, content=None, wait=None,
             wait_commands = [' '.join(_build_wait_command(binary, c)) for c in wait]
             ret['comment'] += '\nWould wait first: {0}'.format('; '.join(wait_commands))
         return ret
-
-    # Run wait conditions as pre-conditions before any apply.
-    if wait:
-        for condition in wait:
-            wait_result = _run_wait(binary, condition)
-            if wait_result.get('retcode') != 0:
-                ret['result'] = False
-                ret['comment'] = _wait_failure_comment(wait_result, condition)
-                return ret
 
     result = __salt__['cmd.run_all'](
         command,
@@ -510,6 +546,14 @@ def _strip_trailing_separator(content):
 def _command_failure_comment(result):
     output = result.get('stderr') or result.get('stdout') or 'no output'
     return 'k0s kubectl apply failed with exit code {0}: {1}'.format(
+        result.get('retcode'),
+        output.strip(),
+    )
+
+
+def _diff_failure_comment(result):
+    output = result.get('stderr') or result.get('stdout') or 'no output'
+    return 'k0s kubectl diff failed with exit code {0}: {1}'.format(
         result.get('retcode'),
         output.strip(),
     )
