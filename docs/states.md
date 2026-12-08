@@ -125,7 +125,7 @@ considered current.
 
 ## `k0s.manifest`
 
-Applies entries from `k0s.manifests` and `k0s.manifests_extra` through the
+Applies entries from the `k0s.manifests` dictionary through the
 custom `k0s_manifest.applied` state. An entry can use `requires` to name other
 manifests that must finish successfully first. The formula renders their
 `k0s_manifest_<name>` state IDs as Salt `require` requisites. A missing

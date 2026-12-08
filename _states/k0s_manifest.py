@@ -82,7 +82,7 @@ def applied(name, binary=DEFAULT_BINARY, source=None, content=None, wait=None,
 
         k0s:
           manifests:
-            - name: my-crds
+            my-crds:
               source: /srv/salt/files/crds.yaml
               server_side: true
               wait:

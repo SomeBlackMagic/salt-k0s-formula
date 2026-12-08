@@ -40,102 +40,37 @@ k0s:
     enabled: true
     running: true
 
-  # Kubernetes manifests to apply after the cluster is up.
-  # Each entry requires at least one of: source, content.
-  # Both may be specified simultaneously — they are concatenated before applying.
-  #
-  # Optional wait conditions (kubectl wait) may be added per manifest.
-  # Each condition requires: for, resource. Optional: timeout, namespace.
-  # Optional requires lists manifest names that Salt must apply first.
+  # Kubernetes manifests keyed by name. Each entry needs source or content.
+  # requires names other manifests that Salt must apply successfully first.
+  # wait checks resource readiness before applying this entry.
   manifests:
-    # Apply a manifest from a file on the local filesystem.
-    - name: nginx-deployment
-      source: /srv/salt/k0s/files/manifests/nginx.yaml
+    app-namespace:
+      content: |
+        apiVersion: v1
+        kind: Namespace
+        metadata:
+          name: my-app
 
-    # Apply an inline YAML manifest.
-    - name: coredns-configmap
+    app-config:
+      requires:
+        - app-namespace
       content: |
         apiVersion: v1
         kind: ConfigMap
         metadata:
-          name: coredns-custom
-          namespace: kube-system
-        data:
-          log.override: |
-            log
-
-    # Apply both a file and inline content together.
-    - name: app-namespace-and-quota
-      source: /srv/salt/k0s/files/manifests/namespace.yaml
-      content: |
-        apiVersion: v1
-        kind: ResourceQuota
-        metadata:
-          name: default-quota
+          name: app-config
           namespace: my-app
-        spec:
-          hard:
-            pods: "10"
+        data:
+          environment: production
 
-    # Apply CRDs and wait for them to be established before proceeding.
-    - name: my-crds
+    my-crds:
       source: /srv/salt/k0s/files/manifests/crds.yaml
+
+    my-custom-resource:
+      source: /srv/salt/k0s/files/manifests/custom-resource.yaml
+      requires:
+        - my-crds
       wait:
         - for: condition=Established
           resource: crd/myresources.example.com
-          timeout: 60s
-
-    # Apply a deployment and wait for it to become available in a specific namespace.
-    - name: my-app
-      content: |
-        apiVersion: apps/v1
-        kind: Deployment
-        metadata:
-          name: my-app
-          namespace: prod
-        spec:
-          replicas: 1
-          selector:
-            matchLabels:
-              app: my-app
-          template:
-            metadata:
-              labels:
-                app: my-app
-            spec:
-              containers:
-                - name: my-app
-                  image: my-app:latest
-      wait:
-        - for: condition=Available
-          resource: deployment/my-app
-          namespace: prod
           timeout: 120s
-
-  # Alternative / override format for manifests.
-  # Keys are matched against the `name` field of entries in `manifests`.
-  # If a match is found, the values are merged (map wins on conflict).
-  # If no match is found, the entry is appended as a new manifest.
-  #
-  # Useful when a base role defines manifests via `manifests` (list) and
-  # a specific node/environment needs to override or extend individual entries.
-  manifests_extra:
-    # Override an existing entry from the list above — adds wait condition.
-    nginx-deployment:
-      wait:
-        - for: condition=Available
-          resource: deployment/nginx
-          timeout: 60s
-
-    # Add a new manifest not present in the list.
-    extra-configmap:
-      requires:
-        - app-namespace-and-quota
-      content: |
-        apiVersion: v1
-        kind: ConfigMap
-        metadata:
-          name: extra-config
-          namespace: default
-        data:
-          key: value

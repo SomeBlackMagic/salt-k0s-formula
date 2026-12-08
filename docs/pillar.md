@@ -190,41 +190,26 @@ k0s:
 - `running: false` stops the service.
 - `enabled: false` disables the unit at boot.
 
-## `k0s.manifests` and `k0s.manifests_extra`
+## `k0s.manifests`
 
 Kubernetes manifests to apply via `k0s kubectl apply` after the cluster
 becomes operational.
 
-### Formats
-
-**`manifests`** — ordered list:
+`manifests` is a dictionary keyed by manifest name. The key determines the
+Salt state ID (`k0s_manifest_<name>`) and the state `name`. The former
+`manifests_extra` field and list form of `manifests` are no longer supported.
 
 ```yaml
 k0s:
   manifests:
-    - name: my-crds
-      source: /srv/salt/files/crds.yaml
-```
-
-**`manifests_extra`** — dictionary keyed by `name`. Useful for overriding
-individual entries defined in a base role:
-
-```yaml
-k0s:
-  manifests_extra:
     my-crds:
       source: /srv/salt/files/crds.yaml
 ```
-
-Both formats can be used together. When a `manifests_extra` key matches the
-`name` of a `manifests` entry, the two are **merged** (map values win on
-conflict). Unmatched map keys are appended as new entries.
 
 ### Entry fields
 
 | Field           | Required                    | Description |
 |-----------------|-----------------------------|-------------|
-| `name`          | yes (in `manifests`)        | Salt state identifier |
 | `source`        | one of `source`/`content`   | Path to a manifest file on the minion |
 | `content`       | one of `source`/`content`   | Inline YAML manifest string |
 | `wait`          | no                          | Pre-conditions checked before apply (see below) |
@@ -244,7 +229,7 @@ starts. For example:
 
 ```yaml
 k0s:
-  manifests_extra:
+  manifests:
     operator:
       source: /srv/salt/files/operator.yaml
     custom-resource:
@@ -271,7 +256,7 @@ resource is ready.
 ```yaml
 k0s:
   manifests:
-    - name: my-app
+    my-app:
       source: /srv/salt/files/app.yaml
       wait:
         - for: condition=Established
@@ -311,7 +296,7 @@ Variables available inside the template:
 ```yaml
 k0s:
   manifests:
-    - name: app-config
+    app-config:
       template: true
       template_vars:
         environment: production
@@ -345,7 +330,7 @@ so on. Negative indices count from the end: `[-1]` is the last element.
 ```yaml
 k0s:
   manifests:
-    - name: cluster-issuer
+    cluster-issuer:
       template: true
       content: |
         apiVersion: cert-manager.io/v1
@@ -370,7 +355,7 @@ k0s:
 ```yaml
 k0s:
   manifests:
-    - name: primary-node-config
+    primary-node-config:
       template: true
       template_vars:
         nodes:
@@ -398,7 +383,7 @@ k0s:
 ```yaml
 k0s:
   manifests:
-    - name: nginx
+    nginx:
       source: /srv/salt/k0s/files/nginx.yaml
 ```
 
@@ -407,7 +392,7 @@ k0s:
 ```yaml
 k0s:
   manifests:
-    - name: coredns-config
+    coredns-config:
       content: |
         apiVersion: v1
         kind: ConfigMap
@@ -424,7 +409,7 @@ k0s:
 ```yaml
 k0s:
   manifests:
-    - name: app-with-quota
+    app-with-quota:
       source: /srv/salt/k0s/files/namespace.yaml
       content: |
         apiVersion: v1
@@ -442,10 +427,10 @@ k0s:
 ```yaml
 k0s:
   manifests:
-    - name: external-secrets-crds
+    external-secrets-crds:
       source: /srv/salt/k0s/files/external-secrets-crds.yaml
 
-    - name: external-secrets-operator
+    external-secrets-operator:
       source: /srv/salt/k0s/files/external-secrets.yaml
       requires:
         - external-secrets-crds
@@ -454,11 +439,4 @@ k0s:
           resource: crd/clustersecretstores.external-secrets.io
           timeout: 60s
 
-  manifests_extra:
-    # Override the wait condition for a specific environment
-    external-secrets-crds:
-      wait:
-        - for: condition=Established
-          resource: crd/externalsecrets.external-secrets.io
-          timeout: 90s
 ```
