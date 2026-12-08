@@ -165,6 +165,8 @@ def test_applied_runs_dry_run_server_in_test_mode_with_content(tmp_path):
 
     def run_all(command, python_shell, stdin):
         calls.append({'command': command, 'stdin': stdin})
+        if command[2] == 'diff':
+            return {'retcode': 1, 'stdout': 'diff output', 'stderr': ''}
         return {'retcode': 0, 'stdout': 'deployment.apps/nginx created (server dry run)\n', 'stderr': ''}
 
     state.__salt__ = {'cmd.run_all': run_all}
@@ -174,9 +176,10 @@ def test_applied_runs_dry_run_server_in_test_mode_with_content(tmp_path):
     assert result['result'] is None
     assert 'deployment.apps/nginx' in result['changes']['manifests']['created']
     assert 'Dry-run validation passed' in result['comment']
-    assert len(calls) == 1
-    assert '--dry-run=server' in calls[0]['command']
-    assert calls[0]['stdin'] == NGINX_DEPLOYMENT
+    assert len(calls) == 2
+    assert calls[0]['command'][2] == 'diff'
+    assert '--dry-run=server' in calls[1]['command']
+    assert calls[1]['stdin'] == NGINX_DEPLOYMENT
 
 
 def test_applied_runs_dry_run_server_in_test_mode_with_source(tmp_path):
@@ -188,6 +191,8 @@ def test_applied_runs_dry_run_server_in_test_mode_with_source(tmp_path):
 
     def run_all(command, python_shell, stdin):
         calls.append({'command': command, 'stdin': stdin})
+        if command[2] == 'diff':
+            return {'retcode': 1, 'stdout': 'diff output', 'stderr': ''}
         return {'retcode': 0, 'stdout': 'deployment.apps/nginx configured (server dry run)\n', 'stderr': ''}
 
     state.__salt__ = {'cmd.run_all': run_all}
@@ -196,17 +201,22 @@ def test_applied_runs_dry_run_server_in_test_mode_with_source(tmp_path):
 
     assert result['result'] is None
     assert 'deployment.apps/nginx' in result['changes']['manifests']['configured']
-    assert len(calls) == 1
-    assert '--dry-run=server' in calls[0]['command']
+    assert len(calls) == 2
+    assert calls[0]['command'][2] == 'diff'
+    assert '--dry-run=server' in calls[1]['command']
 
 
-def test_applied_dry_run_reports_no_changes_when_unchanged(tmp_path):
+def test_applied_dry_run_uses_diff_when_apply_would_report_configured(tmp_path):
     state = _load_state_module()
     binary = _create_binary(tmp_path)
     state.__opts__ = {'test': True}
+    calls = []
 
     def run_all(command, python_shell, stdin):
-        return {'retcode': 0, 'stdout': 'deployment.apps/nginx unchanged (server dry run)\n', 'stderr': ''}
+        calls.append(command)
+        # A zero diff is authoritative even if a dry-run apply would use the
+        # misleading "configured" status.
+        return {'retcode': 0, 'stdout': 'deployment.apps/nginx configured (server dry run)\n', 'stderr': ''}
 
     state.__salt__ = {'cmd.run_all': run_all}
 
@@ -215,6 +225,8 @@ def test_applied_dry_run_reports_no_changes_when_unchanged(tmp_path):
     assert result['result'] is True
     assert result['changes'] == {}
     assert 'up to date' in result['comment']
+    assert len(calls) == 1
+    assert calls[0][2] == 'diff'
 
 
 def test_applied_dry_run_fails_on_invalid_manifest(tmp_path):
@@ -240,6 +252,8 @@ def test_applied_dry_run_reports_mixed_changes(tmp_path):
     state.__opts__ = {'test': True}
 
     def run_all(command, python_shell, stdin):
+        if command[2] == 'diff':
+            return {'retcode': 1, 'stdout': 'diff output', 'stderr': ''}
         return {
             'retcode': 0,
             'stdout': 'deployment.apps/nginx created (server dry run)\nservice/nginx configured (server dry run)\n',
@@ -261,6 +275,8 @@ def test_applied_dry_run_includes_wait_info_in_comment(tmp_path):
     state.__opts__ = {'test': True}
 
     def run_all(command, python_shell, stdin):
+        if command[2] == 'diff':
+            return {'retcode': 1, 'stdout': 'diff output', 'stderr': ''}
         return {'retcode': 0, 'stdout': 'deployment.apps/nginx created (server dry run)\n', 'stderr': ''}
 
     state.__salt__ = {'cmd.run_all': run_all}
@@ -280,6 +296,8 @@ def test_applied_dry_run_does_not_run_wait_commands(tmp_path):
 
     def run_all(command, python_shell, stdin):
         calls.append({'command': command})
+        if command[2] == 'diff':
+            return {'retcode': 1, 'stdout': 'diff output', 'stderr': ''}
         return {'retcode': 0, 'stdout': 'deployment.apps/nginx created (server dry run)\n', 'stderr': ''}
 
     state.__salt__ = {'cmd.run_all': run_all}
@@ -287,9 +305,10 @@ def test_applied_dry_run_does_not_run_wait_commands(tmp_path):
     state.applied('test', binary=str(binary), content=NGINX_DEPLOYMENT,
                   wait=[WAIT_CONDITION])
 
-    assert len(calls) == 1
+    assert len(calls) == 2
     assert 'wait' not in calls[0]['command']
-    assert '--dry-run=server' in calls[0]['command']
+    assert calls[0]['command'][2] == 'diff'
+    assert '--dry-run=server' in calls[1]['command']
 
 
 def test_applied_dry_run_with_source_and_content_concatenates(tmp_path):
@@ -301,6 +320,8 @@ def test_applied_dry_run_with_source_and_content_concatenates(tmp_path):
 
     def run_all(command, python_shell, stdin):
         calls.append({'command': command, 'stdin': stdin})
+        if command[2] == 'diff':
+            return {'retcode': 1, 'stdout': 'diff output', 'stderr': ''}
         return {
             'retcode': 0,
             'stdout': 'deployment.apps/nginx created (server dry run)\nservice/nginx created (server dry run)\n',
@@ -312,9 +333,9 @@ def test_applied_dry_run_with_source_and_content_concatenates(tmp_path):
     result = state.applied('test', binary=str(binary), source=str(source), content=NGINX_SERVICE)
 
     assert result['result'] is None
-    assert NGINX_DEPLOYMENT in calls[0]['stdin']
-    assert NGINX_SERVICE in calls[0]['stdin']
-    assert '--dry-run=server' in calls[0]['command']
+    assert NGINX_DEPLOYMENT in calls[1]['stdin']
+    assert NGINX_SERVICE in calls[1]['stdin']
+    assert '--dry-run=server' in calls[1]['command']
 
 
 # --- successful apply ---
@@ -673,6 +694,8 @@ def test_applied_wait_reported_in_test_mode(tmp_path):
     state.__opts__ = {'test': True}
 
     def run_all(command, python_shell, stdin):
+        if command[2] == 'diff':
+            return {'retcode': 1, 'stdout': 'diff output', 'stderr': ''}
         return {'retcode': 0, 'stdout': 'deployment.apps/nginx created (server dry run)\n', 'stderr': ''}
 
     state.__salt__ = {'cmd.run_all': run_all}
@@ -1077,6 +1100,8 @@ def test_applied_with_template_true_in_test_mode_runs_dry_run(tmp_path):
 
     def run_all(command, python_shell, stdin):
         calls.append({'command': command, 'stdin': stdin})
+        if command[2] == 'diff':
+            return {'retcode': 1, 'stdout': 'diff output', 'stderr': ''}
         return {'retcode': 0, 'stdout': 'configmap/test created (server dry run)\n', 'stderr': ''}
 
     state.__salt__ = {'cmd.run_all': run_all}
@@ -1085,10 +1110,11 @@ def test_applied_with_template_true_in_test_mode_runs_dry_run(tmp_path):
     result = state.applied('test', binary=str(binary), content=content, template=True)
 
     assert result['result'] is None
-    assert len(calls) == 1
-    assert '--dry-run=server' in calls[0]['command']
-    assert 'eu-west' in calls[0]['stdin']
-    assert '{{' not in calls[0]['stdin']
+    assert len(calls) == 2
+    assert calls[0]['command'][2] == 'diff'
+    assert '--dry-run=server' in calls[1]['command']
+    assert 'eu-west' in calls[1]['stdin']
+    assert '{{' not in calls[1]['stdin']
 
 
 # --- wait retry on NotFound ---

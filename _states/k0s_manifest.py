@@ -156,6 +156,28 @@ def applied(name, binary=DEFAULT_BINARY, source=None, content=None, wait=None,
             return ret
 
     if __opts__.get('test'):
+        # ``apply --dry-run=server`` can print "configured" even when its
+        # effective object is identical to the live one.  Use diff's explicit
+        # exit status to avoid reporting a false pending change in Salt's
+        # test mode.
+        diff_command = [binary, 'kubectl', 'diff', '-f', '-']
+        diff_result = __salt__['cmd.run_all'](
+            diff_command,
+            python_shell=False,
+            stdin=manifest,
+        )
+        diff_retcode = diff_result.get('retcode')
+        if diff_retcode == 0:
+            ret['comment'] = 'Dry-run validation passed. Manifests are already up to date.'
+            if wait:
+                wait_commands = [' '.join(_build_wait_command(binary, c)) for c in wait]
+                ret['comment'] += '\nWould wait first: {0}'.format('; '.join(wait_commands))
+            return ret
+        if diff_retcode != 1:
+            ret['result'] = False
+            ret['comment'] = _diff_failure_comment(diff_result)
+            return ret
+
         dry_run_command = command + ['--dry-run=server']
         result = __salt__['cmd.run_all'](
             dry_run_command,
@@ -175,8 +197,12 @@ def applied(name, binary=DEFAULT_BINARY, source=None, content=None, wait=None,
             ret['changes'] = {'manifests': changes}
             ret['comment'] = 'Dry-run validation passed. Manifests would be changed.'
         else:
-            ret['result'] = True
-            ret['comment'] = 'Dry-run validation passed. Manifests are already up to date.'
+            # A preceding ``kubectl diff`` has already established that a
+            # change exists.  Keep that fact even if this kubectl version
+            # produces no parseable resource-status line for dry-run apply.
+            ret['result'] = None
+            ret['changes'] = {'manifests': {'diff': 'would be changed'}}
+            ret['comment'] = 'Dry-run validation passed. Manifests would be changed.'
         if wait:
             wait_commands = [' '.join(_build_wait_command(binary, c)) for c in wait]
             ret['comment'] += '\nWould wait first: {0}'.format('; '.join(wait_commands))
