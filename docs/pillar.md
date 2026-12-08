@@ -237,9 +237,10 @@ before applying.
 
 ### Ordering (`requires`)
 
-Use `requires` to express dependencies between manifests. The formula renders
-each name as a Salt `require` requisite, so a provider must finish successfully
-before the consumer starts. For example:
+Use `requires` to express dependencies between manifests. The formula prefixes
+each manifest name with `k0s_manifest_` to reference its Salt state ID in a
+`require` requisite, so a provider must finish successfully before the consumer
+starts. For example:
 
 ```yaml
 k0s:

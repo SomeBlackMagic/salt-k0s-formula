@@ -127,9 +127,9 @@ considered current.
 
 Applies entries from `k0s.manifests` and `k0s.manifests_extra` through the
 custom `k0s_manifest.applied` state. An entry can use `requires` to name other
-manifests that must finish successfully first. The formula renders these names
-as Salt `require` requisites. A missing dependency causes a Salt requisite
-error; it is not silently ignored.
+manifests that must finish successfully first. The formula renders their
+`k0s_manifest_<name>` state IDs as Salt `require` requisites. A missing
+dependency causes a Salt requisite error; it is not silently ignored.
 
 `requires` orders Salt states. When a provider creates resources asynchronously,
 the consumer can also use `wait` to check readiness before its own apply.

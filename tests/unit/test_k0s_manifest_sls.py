@@ -84,7 +84,7 @@ def test_requires_renders_salt_require_for_list_and_map_entries():
         },
     }})
 
-    expected = [{'k0s_manifest': 'provider'}]
+    expected = [{'k0s_manifest': 'k0s_manifest_provider'}]
     assert _params(rendered, 'k0s_manifest_consumer')['require'] == expected
     assert _params(rendered, 'k0s_manifest_extra')['require'] == expected
     assert 'require' not in _params(rendered, 'k0s_manifest_provider')
@@ -96,7 +96,7 @@ def test_missing_provider_is_kept_in_salt_require():
     }}})
 
     assert _params(rendered, 'k0s_manifest_consumer')['require'] == [
-        {'k0s_manifest': 'absent'},
+        {'k0s_manifest': 'k0s_manifest_absent'},
     ]
 
 
@@ -106,7 +106,7 @@ def test_self_require_is_not_silently_removed():
     }}})
 
     assert _params(rendered, 'k0s_manifest_consumer')['require'] == [
-        {'k0s_manifest': 'consumer'},
+        {'k0s_manifest': 'k0s_manifest_consumer'},
     ]
 
 
@@ -116,7 +116,8 @@ def test_duplicate_requires_are_collapsed():
     }}})
 
     assert _params(rendered, 'k0s_manifest_consumer')['require'] == [
-        {'k0s_manifest': 'first'}, {'k0s_manifest': 'second'},
+        {'k0s_manifest': 'k0s_manifest_first'},
+        {'k0s_manifest': 'k0s_manifest_second'},
     ]
 
 

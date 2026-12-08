@@ -41,7 +41,7 @@ k0s_manifest_{{ manifest.name | default('manifest_' + loop.index | string) }}:
       {%- if dependencies %}
     - require:
         {%- for dependency in dependencies %}
-      - k0s_manifest: {{ dependency | tojson }}
+      - k0s_manifest: {{ ('k0s_manifest_' ~ dependency) | tojson }}
         {%- endfor %}
       {%- endif %}
     {%- endif %}
