@@ -1,7 +1,7 @@
 name: someblackmagic/k0s
 os: Debian, Ubuntu, Raspbian, Fedora, openSUSE, Suse SLES, FreeBSD, Arch Linux, Alpine, Gentoo
 os_family: Debian, RedHat, Suse, FreeBSD, Arch, Alpine, Gentoo
-version: 0.1.0
+version: 0.2.0
 minimum_version: 3006
 maximum_version: 3009
 description: Installs and manages k0s — a lightweight, self-contained Kubernetes distribution
@@ -35,7 +35,8 @@ summary: |
   installation, k0s.yaml config generation, systemd unit creation via
   `k0s install controller / worker`, service lifecycle management, worker
   join-token generation, and post-cluster Kubernetes manifest application
-  with optional Jinja2 template rendering and kubectl wait conditions.
+  with optional Jinja2 template rendering, kubectl wait conditions, and
+  Salt requisites generated from manifest `requires` entries.
 
   Supported architectures: amd64, arm64, aarch64.
 

@@ -3,6 +3,7 @@
 ## `k0s`
 
 Entry point. Includes different state files depending on `k0s.role`.
+It also includes `k0s.service` and `k0s.manifest` for every role.
 
 | Role | Include |
 |---|---|
@@ -121,6 +122,18 @@ clusters reject additional worker joins.
 The path is configured through `k0s.token.path`; TTL in hours is configured
 through `k0s.token.ttl`. If `ttl: 0`, an existing non-empty token file is always
 considered current.
+
+## `k0s.manifest`
+
+Applies entries from `k0s.manifests` and `k0s.manifests_extra` through the
+custom `k0s_manifest.applied` state. An entry can use `requires` to name other
+manifests that must finish successfully first. The formula renders these names
+as Salt `require` requisites. A missing dependency causes a Salt requisite
+error; it is not silently ignored.
+
+`requires` orders Salt states. When a provider creates resources asynchronously,
+the consumer can also use `wait` to check readiness before its own apply.
+See [pillar.md](pillar.md#ordering-requires) for the field and an example.
 
 ## `k0s.uninstall`
 

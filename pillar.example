@@ -46,6 +46,7 @@ k0s:
   #
   # Optional wait conditions (kubectl wait) may be added per manifest.
   # Each condition requires: for, resource. Optional: timeout, namespace.
+  # Optional requires lists manifest names that Salt must apply first.
   manifests:
     # Apply a manifest from a file on the local filesystem.
     - name: nginx-deployment
@@ -128,6 +129,8 @@ k0s:
 
     # Add a new manifest not present in the list.
     extra-configmap:
+      requires:
+        - app-namespace-and-quota
       content: |
         apiVersion: v1
         kind: ConfigMap

@@ -31,6 +31,20 @@ k0s_manifest_{{ manifest.name | default('manifest_' + loop.index | string) }}:
   k0s_manifest.applied:
     - name: {{ manifest.name | default('manifest-' + loop.index | string) }}
     - binary: {{ binary }}
+    {%- if manifest.requires is defined %}
+      {%- set dependencies = [] %}
+      {%- for dependency in manifest.requires %}
+        {%- if dependency not in dependencies %}
+          {%- do dependencies.append(dependency) %}
+        {%- endif %}
+      {%- endfor %}
+      {%- if dependencies %}
+    - require:
+        {%- for dependency in dependencies %}
+      - k0s_manifest: {{ dependency | tojson }}
+        {%- endfor %}
+      {%- endif %}
+    {%- endif %}
     {%- if manifest.source is defined %}
     - source: {{ manifest.source }}
     {%- endif %}

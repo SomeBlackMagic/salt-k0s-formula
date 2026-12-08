@@ -228,11 +228,39 @@ conflict). Unmatched map keys are appended as new entries.
 | `source`        | one of `source`/`content`   | Path to a manifest file on the minion |
 | `content`       | one of `source`/`content`   | Inline YAML manifest string |
 | `wait`          | no                          | Pre-conditions checked before apply (see below) |
+| `requires`      | no                          | Manifest names that Salt must apply successfully first (see below) |
 | `template`      | no                          | `true` — render as Jinja2 before applying |
 | `template_vars` | no                          | Extra variables available inside the template |
 
 `source` and `content` may both be set; their contents are concatenated
 before applying.
+
+### Ordering (`requires`)
+
+Use `requires` to express dependencies between manifests. The formula renders
+each name as a Salt `require` requisite, so a provider must finish successfully
+before the consumer starts. For example:
+
+```yaml
+k0s:
+  manifests_extra:
+    operator:
+      source: /srv/salt/files/operator.yaml
+    custom-resource:
+      source: /srv/salt/files/custom-resource.yaml
+      requires:
+        - operator
+      wait:
+        - for: condition=Established
+          resource: crd/customresources.example.com
+          timeout: 120s
+```
+
+An absent dependency remains in the Salt requisite and causes a missing
+requisite error. Duplicate names are collapsed; a self-dependency is an error.
+For asynchronous providers such as a HelmRelease, `requires` only waits for
+the manifest apply. Use `wait` on the consumer to check that the resulting
+resource is ready.
 
 ### Pre-conditions (`wait`)
 
@@ -418,6 +446,8 @@ k0s:
 
     - name: external-secrets-operator
       source: /srv/salt/k0s/files/external-secrets.yaml
+      requires:
+        - external-secrets-crds
       wait:
         - for: condition=Established
           resource: crd/clustersecretstores.external-secrets.io

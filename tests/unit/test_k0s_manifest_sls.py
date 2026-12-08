@@ -1,5 +1,4 @@
 import jinja2
-import pytest
 import yaml
 
 
@@ -72,6 +71,53 @@ def test_empty_list_and_empty_map_render_empty():
     rendered = _render({'k0s': {'manifests': [], 'manifests_extra': {}}})
 
     assert yaml.safe_load(rendered) is None
+
+
+def test_requires_renders_salt_require_for_list_and_map_entries():
+    rendered = _render({'k0s': {
+        'manifests': [
+            {'name': 'provider', 'content': 'kind: ConfigMap'},
+            {'name': 'consumer', 'content': 'kind: ConfigMap', 'requires': ['provider']},
+        ],
+        'manifests_extra': {
+            'extra': {'content': 'kind: ConfigMap', 'requires': ['provider']},
+        },
+    }})
+
+    expected = [{'k0s_manifest': 'provider'}]
+    assert _params(rendered, 'k0s_manifest_consumer')['require'] == expected
+    assert _params(rendered, 'k0s_manifest_extra')['require'] == expected
+    assert 'require' not in _params(rendered, 'k0s_manifest_provider')
+
+
+def test_missing_provider_is_kept_in_salt_require():
+    rendered = _render({'k0s': {'manifests_extra': {
+        'consumer': {'content': 'kind: ConfigMap', 'requires': ['absent']},
+    }}})
+
+    assert _params(rendered, 'k0s_manifest_consumer')['require'] == [
+        {'k0s_manifest': 'absent'},
+    ]
+
+
+def test_self_require_is_not_silently_removed():
+    rendered = _render({'k0s': {'manifests_extra': {
+        'consumer': {'content': 'kind: ConfigMap', 'requires': ['consumer']},
+    }}})
+
+    assert _params(rendered, 'k0s_manifest_consumer')['require'] == [
+        {'k0s_manifest': 'consumer'},
+    ]
+
+
+def test_duplicate_requires_are_collapsed():
+    rendered = _render({'k0s': {'manifests_extra': {
+        'consumer': {'content': 'kind: ConfigMap', 'requires': ['first', 'first', 'second']},
+    }}})
+
+    assert _params(rendered, 'k0s_manifest_consumer')['require'] == [
+        {'k0s_manifest': 'first'}, {'k0s_manifest': 'second'},
+    ]
 
 
 # ---------------------------------------------------------------------------
